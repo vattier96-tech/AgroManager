@@ -27,10 +27,14 @@ jobs:
         run: npm install
       - name: Build
         run: npm run build
+      - name: Save preview build
+        uses: actions/upload-artifact@v4
+        with:
+          name: agromanager-preview
+          path: ./dist
+          retention-days: 7
       - name: Setup Pages
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
