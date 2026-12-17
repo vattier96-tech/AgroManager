@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Nawigator Polowy – ścieżki polowe GPS</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+<script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+<style>
+  html,body{margin:0;padding:0;height:100%;font-family:system-ui,Roboto,Arial,sans-serif;}
+  #map{position:fixed;inset:0;}
+  .panel{position:fixed;z-index:1000;background:rgba(255,255,255,.96);border-radius:12px;
+    box-shadow:0 2px 12px rgba(0,0,0,.3);padding:12px;font-size:14px;}
+  #panel-top{top:10px;left:10px;right:10px;max-width:520px;}
+  #panel-nav{bottom:70px;left:50%;transform:translateX(-50%);width:320px;text-align:center;display:none;}
+  #gpsBtn{position:fixed;bottom:12px;right:12px;z-index:1000;width:52px;height:52px;border-radius:50%;
+    border:none;background:#1976d2;color:#fff;font-size:24px;box-shadow:0 2px 10px rgba(0,0,0,.4);}
+  h3{margin:0 0 8px;font-size:16px;}
+  input,select,button{font-size:14px;padding:6px 8px;margin:3px 0;border:1px solid #bbb;border-radius:6px;}
+  button{cursor:pointer;background:#2e7d32;color:#fff;border:none;}
+  button.sec{background:#666;}
+  button.warn{background:#c62828;}
+  .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+  #distBig{font-size:34px;font-weight:700;margin:2px 0;}
+  #arrow{font-size:30px;}
+  label{white-space:nowrap;}
+  .leaflet-touch .leaflet-draw-toolbar{transform:scale(1.15);}
+  @media (max-width:600px){
+    #panel-top{font-size:12px;padding:8px;}
+    h3{font-size:14px;}
+    input,select,button{font-size:12px;padding:4px 6px;}
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="panel" id="panel-top">
+  <h3>🚜 Nawigator Polowy</h3>
+  <div class="row">
+    <label>Nazwa pola:</label><input id="fieldName" placeholder="np. Łąka 3 ha" style="flex:1;min-width:90px;">
+  </div>
+  <div class="row">
+    <label>Szer. opryskiwacza (m):</label>
+    <input id="sprayW" type="number" value="24" step="0.5" style="width:64px;" min="1">
+    <button onclick="genPasses()">Generuj ścieżki</button>
+  </div>
+  <div class="row">
+    <label>Kąt AB (°):</label><input id="angleAB" type="number" placeholder="auto" style="width:60px;">
+    <button class="sec" onclick="clearPasses()">Wyczyść</button>
+    <button class="sec" onclick="exportData()">Eksport</button>
+    <button class="sec" onclick="document.getElementById('importFile').click()">Import</button>
+    <input type="file" id="importFile" accept=".json" style="display:none" onchange="importData(event)">
+  </div>
+  <div class="row" id="fieldList" style="max-height:110px;overflow-y:auto;"></div>
+  <div style="margin-top:6px;color:#555;font-size:12px;">
+    1️⃣ Narysuj/zmień granice pola (narzędzia po lewej) 2️⃣ Ustaw szerokość → Generuj 3️⃣ Włącz GPS (prawy dolny) i jedź po niebieskich ścieżkach.
+  </div>
+</div>
+
+<div class="panel" id="panel-nav">
+  <div id="navTitle" style="font-weight:600;">Nawigacja</div>
+  <div id="distBig">— m</div>
+  <div id="arrow">◉</div>
+  <div id="navInfo" style="font-size:12px;color:#555;"></div>
+</div>
+
+<button id="gpsBtn" onclick="toggleGPS()" title="GPS">📍</button>
+
+<script>
+// ================= MAPA =================
+const map = L.map('map',{center:[52.0,19.5],zoom:12,zoomControl:false});
+L.control.zoom({position:'bottomright'}).addTo(map);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:22,attribution:'© OpenStreetMap'}).addTo(map);
+L.control.scale({imperial:false}).addTo(map);
+
+// warstwy
+const drawnItems = new L.FeatureGroup().addTo(map);   // granice pól
+const passLayer  = new L.FeatureGroup().addTo(map);   // ścieżki polowe
+
+const drawControl = new L.Control.Draw({
+  edit:{featureGroup:drawnItems,poly:{allowIntersection:false}},
+  draw:{polygon:{allowIntersection:false,showArea:true},polyline:false,rectangle:false,circle:false,
+        circlemarker:false,marker:false}
+});
+map.addControl(drawControl);
+
+// ================= DANE =================
+let fields = []; // {id,name,geojson,passes:[{line,colorLayer}],settings}
+let activeFieldId = null;
+let watchId = null, userMarker = null, currentPass = null, activePassLine = null;
+
+function saveLocal(){
+  const slim = fields.map(f=>({id:f.id,name:f.name,geojson:f.geojson,sprayW:f.sprayW}));
+  localStorage.setItem('navFields',JSON.stringify(slim));
+}
+
+map.on(L.Draw.Event.CREATED, e=>{
+  const name = document.getElementById('fieldName').value || 'Pole '+(fields.length+1);
+  const f = {id:Date.now(),name,geojson:e.layer.toGeoJSON(),sprayW:parseFloat(document.getElementById('sprayW').value)||24};
+  fields.push(f);
+  e.layer.fieldId = f.id;
+  drawnItems.addLayer(e.layer);
+  activeFieldId = f.id;
+  bindFieldPopup(e.layer,f);
+  saveLocal(); renderList();
+  map.fitBounds(e.layer.getBounds());
+});
+
+map.on(L.Draw.Event.EDITED, e=>{
+  e.layers.eachLayer(l=>{ const f=fields.find(x=>x.id===l.fieldId); if(f){f.geojson=l.toGeoJSON(); clearPasses(); saveLocal();} });
+});
+map.on(L.Draw.Event.DELETED, e=>{
+  e.layers.eachLayer(l=>{ fields=fields.filter(x=>x.id!==l.fieldId); });
+  saveLocal(); renderList();
+});
+
+function bindFieldPopup(layer,f){
+  layer.bindPopup('<b>'+f.name+'</b><br>Szerokość: '+f.sprayW+' m<br>'+
+    '<button onclick="setActive('+f.id+');genPasses()">Generuj ścieżki</button> '+
+    '<button onclick="deleteField('+f.id+')">Usuń pole</button>');
+  layer.on('click',()=>{activeFieldId=f.id; renderList();});
+}
+
+// ================= LISTA PÓL =================
+function renderList(){
+  const el=document.getElementById('fieldList'); el.innerHTML='';
+  fields.forEach(f=>{
+    const b=document.createElement('button');
+    b.className = f.id===activeFieldId ? '' : 'sec';
+    b.textContent = f.name;
+    b.onclick=()=>{setActive(f.id); genPasses();};
+    el.appendChild(b);
+  });
+}
+function setActive(id){activeFieldId=id; renderList();}
+function deleteField(id){
+  fields=fields.filter(f=>f.id!==id);
+  drawnItems.eachLayer(l=>{if(l.fieldId===id)drawnItems.removeLayer(l);});
+  clearPasses(); saveLocal(); renderList();
+}
+
+// ================= GENEROWANIE ŚCIEŻEK =================
+function activeField(){return fields.find(f=>f.id===activeFieldId);}
+
+function longestEdgeAngle(poly){
+  let best=0,ang=0;
+  const c=turf.getCoords(poly)[0];
+  for(let i=0;i<c.length-1;i++){
+    const dx=c[i+1][0]-c[i][0], dy=c[i+1][1]-c[i][1];
+    const d=Math.hypot(dx,dy);
+    if(d>best){best=d; ang=Math.atan2(dy,dx);}
+  }
+  return ang; // radiany
+}
+
+function genPasses(){
+  clearPasses();
+  const f=activeField(); if(!f){alert('Zaznacz/narysuj najpierw pole.');return;}
+  const poly=f.geojson;
+  const W=parseFloat(document.getElementById('sprayW').value)||24;
+  f.sprayW=W; saveLocal();
+  const center=turf.centerOfMass(poly).geometry.coordinates;
+  let ang=longestEdgeAngle(poly);
+  const aInput=parseFloat(document.getElementById('angleAB').value);
+  if(!isNaN(aInput)) ang=aInput*Math.PI/180;
+
+  // zasięg pola (rozpiętość wzdłuż kierunku AB)
+  const pts=[]; turf.coordEach(poly,c=>pts.push(c));
+  const dir=[Math.cos(ang),Math.sin(ang)], perp=[-Math.sin(ang),Math.cos(ang)];
+  let tMin=1e9,tMax=-1e9,sMin=1e9,sMax=-1e9;
+  pts.forEach(p=>{const t=(p[0]-center[0])*dir[0]+(p[1]-center[1])*dir[1];
+    const s=(p[0]-center[0])*perp[0]+(p[1]-center[1])*perp[1];
+    tMin=Math.min(tMin,t);tMax=Math.max(tMax,t);sMin=Math.min(sMin,s);sMax=Math.max(sMax,s);});
+  const L=tMax-tMin;
+
+  // przesunięcie startowe: wyrównaj pierwszą ścieżkę do krawędzi pola (połowa szerokości od krawędzi)
+  let s=sMin + W/2;
+  let n=1;
+  while(s<=sMax){
+    // punkty linii wzdłuż AB, przesunięte o s wzdłuż perpendikularnej
+    const p1=[center[0]+dir[0]*tMin+perp[0]*s, center[1]+dir[1]*tMin+perp[1]*s];
+    const p2=[center[0]+dir[0]*tMax+perp[0]*s, center[1]+dir[1]*tMax+perp[1]*s];
+    // przycięcie do wielokąta: próbkowanie, bierzemy zakres parametru t wewnątrz pola
+    const N=120; let lo=1e9, hi=-1e9, inside=false;
+    for(let i=0;i<=N;i++){
+      const t=i/N;
+      const pt=[p1[0]+(p2[0]-p1[0])*t, p1[1]+(p2[1]-p1[1])*t];
+      if(turf.booleanPointInPolygon(pt,poly)){
+        inside=true; if(t<lo)lo=t; if(t>hi)hi=t;
+      }
+    }
+    if(inside && hi-lo>0.001){
+      const A=[p1[0]+(p2[0]-p1[0])*lo, p1[1]+(p2[1]-p1[1])*lo];
+      const B=[p1[0]+(p2[0]-p1[0])*hi, p1[1]+(p2[1]-p1[1])*hi];
+      const line=L.polyline([A,B],{color:'#1565c0',weight:4,opacity:.9}).addTo(passLayer);
+      line.passInfo={n,s,dir,perp};
+      line.bindTooltip('Ścieżka '+n,{permanent:false});
+    }
+    s+=W; n++;
+  }
+  map.fitBounds(passLayer.getBounds().pad(0.05));
+}
+
+function clearPasses(){
+  passLayer.clearLayers(); currentPass=null; activePassLine=null;
+  document.getElementById('panel-nav').style.display='none';
+}
+
+// ================= GPS / NAWIGACJA =================
+function toggleGPS(){
+  if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null;
+    document.getElementById('gpsBtn').style.background='#1976d2';
+    if(userMarker){map.removeLayer(userMarker);userMarker=null;}
+    document.getElementById('panel-nav').style.display='none';return;}
+  if(!navigator.geolocation){alert('Brak GPS w przeglądarce.');return;}
+  document.getElementById('gpsBtn').style.background='#c62828';
+  watchId=navigator.geolocation.watchPosition(onPos,err=>alert('Błąd GPS: '+err.message),
+    {enableHighAccuracy:true,maximumAge:500,timeout:10000});
+}
+function onPos(pos){
+  const ll=[pos.coords.latitude,pos.coords.longitude];
+  if(!userMarker){userMarker=L.circleMarker(ll,{radius:8,color:'#fff',weight:2,fillColor:'#d32f2f',fillOpacity:1}).addTo(map);}
+  userMarker.setLatLng(ll);
+  if(passLayer.getLayers().length===0)return;
+  // najbliższa ścieżka + odchylenie boczne
+  let best=null,bd=1e18;
+  passLayer.eachLayer(l=>{
+    const info=l.passInfo; const c=[ll[1],ll[0]];
+    const A=l.getLatLngs()[0],B=l.getLatLngs()[1];
+    const d=turf.pointToLineDistance(c,turf.lineString([[A.lng,A.lat],[B.lng,B.lat]]),{units:'meters'});
+    if(d<bd){bd=d;best={line:l,info};}
+  });
+  if(!best)return;
+  if(activePassLine && activePassLine!==best.line)
+    activePassLine.setStyle({color:'#1565c0',weight:4});
+  best.line.setStyle({color:'#00c853',weight:7});
+  activePassLine=best.line;
+  const A=best.line.getLatLngs()[0],B=best.line.getLatLngs()[1];
+  const side=Math.sign((ll[1]-A.lng)*(B.lat-A.lat)-(ll[0]-A.lat)*(B.lng-A.lng)); // lewo/prawo
+  const panel=document.getElementById('panel-nav');
+  panel.style.display='block';
+  document.getElementById('distBig').textContent=(bd<1?'0':bd.toFixed(1))+' m';
+  document.getElementById('arrow').textContent = bd<0.4?'✓ w linii':(side>=0?'⬅ lewo':'prawo ➡');
+  document.getElementById('navInfo').textContent='Ścieżka '+best.info.n+' • dokł. GPS ±'+Math.round(pos.coords.accuracy)+' m';
+}
+
+// ================= EKSPORT / IMPORT =================
+function exportData(){
+  const data={fields:fields.map(f=>({name:f.name,geojson:f.geojson,sprayW:f.sprayW}))};
+  const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='moje_pola.json';a.click();
+}
+function importData(ev){
+  const file=ev.target.files[0]; if(!file)return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const d=JSON.parse(r.result);
+      d.fields.forEach(f=>{
+        const nf={id:Date.now()+Math.random(),name:f.name,geojson:f.geojson,sprayW:f.sprayW};
+        fields.push(nf);
+        const layer=L.geoJSON(f.geojson).getLayers()[0];
+        layer.fieldId=nf.id; bindFieldPopup(layer,nf); drawnItems.addLayer(layer);
+      });
+      saveLocal(); renderList();
+    }catch(e){alert('Błędny plik.');}
+  };
+  r.readAsText(file);
+}
+
+// ================= START: wczytaj zapisane =================
+(function(){
+  try{
+    const slim=JSON.parse(localStorage.getItem('navFields')||'[]');
+    slim.forEach(f=>{
+      fields.push(f);
+      const layer=L.geoJSON(f.geojson).getLayers()[0];
+      layer.fieldId=f.id; bindFieldPopup(layer,f); drawnItems.addLayer(layer);
+    });
+    renderList();
+    if(fields.length){activeFieldId=fields[0].id; map.fitBounds(drawnItems.getBounds());}
+    else map.locate({setView:true,maxZoom:16});
+  }catch(e){}
+})();
+</script>
+</body>
+</html>
