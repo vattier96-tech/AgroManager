@@ -7,7 +7,16 @@ import type { FarmField } from '../types'
 
 type Props = {
   fields: FarmField[]
-  onFieldCreated: (field: FarmField) => void
+  onPolygonDrawn: (coordinates: [number, number][], area: number) => void
+  onFieldDeleted: (id: string) => void
+}
+
+type PmCreateEvent = {
+  layer: L.Layer
+}
+
+type PmRemoveEvent = {
+  layer: L.Layer & { options?: { fieldId?: string } }
 }
 
 function polygonArea(coords: [number, number][]) {
@@ -16,22 +25,32 @@ function polygonArea(coords: [number, number][]) {
   for (let i = 0; i < coords.length; i++) {
     const [lat1, lon1] = coords[i]
     const [lat2, lon2] = coords[(i + 1) % coords.length]
-    area += (lon2 - lon1) * Math.PI / 180 *
-      (2 + Math.sin(lat1 * Math.PI / 180) + Math.sin(lat2 * Math.PI / 180))
+    area +=
+      ((lon2 - lon1) * Math.PI) /
+      180 *
+      (2 + Math.sin((lat1 * Math.PI) / 180) + Math.sin((lat2 * Math.PI) / 180))
   }
-  return Math.abs(area * radius * radius / 2) / 10000
+  return Math.abs((area * radius * radius) / 2) / 10000
 }
 
-export default function FieldMap({ fields, onFieldCreated }: Props) {
+export default function FieldMap({ fields, onPolygonDrawn, onFieldDeleted }: Props) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const drawnRef = useRef<L.FeatureGroup | null>(null)
-  const callbackRef = useRef(onFieldCreated)
-  callbackRef.current = onFieldCreated
+  const hasFittedRef = useRef(false)
+
+  const onDrawnRef = useRef(onPolygonDrawn)
+  onDrawnRef.current = onPolygonDrawn
+
+  const onDeletedRef = useRef(onFieldDeleted)
+  onDeletedRef.current = onFieldDeleted
 
   useEffect(() => {
-    if (mapRef.current) return
-    const map = L.map('farm-map', { zoomControl: false }).setView([53.01, 17.73], 13)
+    if (!containerRef.current || mapRef.current) return
+
+    const map = L.map(containerRef.current, { zoomControl: false }).setView([53.01, 17.73], 13)
     mapRef.current = map
+
     L.control.zoom({ position: 'bottomright' }).addTo(map)
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -40,6 +59,7 @@ export default function FieldMap({ fields, onFieldCreated }: Props) {
 
     const group = L.featureGroup().addTo(map)
     drawnRef.current = group
+
     map.pm.addControls({
       position: 'topleft',
       drawMarker: false,
@@ -49,38 +69,40 @@ export default function FieldMap({ fields, onFieldCreated }: Props) {
       drawRectangle: true,
       drawPolygon: true,
       drawText: false,
-      editMode: true,
+      editMode: false,
       dragMode: false,
       cutPolygon: false,
       removalMode: true,
       rotateMode: false,
     })
-    map.on('pm:create', (event: any) => {
-      const layer = event.layer as L.Polygon
-      const ring = (layer.getLatLngs()[0] as L.LatLng[])
-      const coordinates = ring.map(point => [point.lat, point.lng] as [number, number])
-      const area = polygonArea(coordinates)
-      group.addLayer(layer)
-      const suggestedName = `Pole ${new Date().toLocaleDateString('pl-PL')}`
-      const name = window.prompt('Podaj nazwę nowego pola:', suggestedName)
-      if (name === null) {
-        group.removeLayer(layer)
-        return
+
+    map.on('pm:create', (e: unknown) => {
+      const event = e as PmCreateEvent
+      if (!(event.layer instanceof L.Polygon)) return
+
+      const raw = event.layer.getLatLngs()[0]
+      const ring = (Array.isArray(raw) ? raw : []) as L.LatLng[]
+      const coordinates = ring.map((point): [number, number] => [point.lat, point.lng])
+      const area = Number(polygonArea(coordinates).toFixed(3))
+
+      map.removeLayer(event.layer)
+      if (coordinates.length >= 3) {
+        onDrawnRef.current(coordinates, area)
       }
-      callbackRef.current({
-        id: crypto.randomUUID(),
-        name: name.trim() || suggestedName,
-        area: Number(area.toFixed(3)),
-        crop: 'Nie przypisano',
-        soil: 'Nie określono',
-        ph: '',
-        coordinates,
-        createdAt: new Date().toISOString(),
-      })
     })
+
+    map.on('pm:remove', (e: unknown) => {
+      const event = e as PmRemoveEvent
+      const fieldId = event.layer?.options?.fieldId
+      if (fieldId) {
+        onDeletedRef.current(fieldId)
+      }
+    })
+
     return () => {
       map.remove()
       mapRef.current = null
+      drawnRef.current = null
     }
   }, [])
 
@@ -88,21 +110,30 @@ export default function FieldMap({ fields, onFieldCreated }: Props) {
     const group = drawnRef.current
     const map = mapRef.current
     if (!group || !map) return
+
     group.clearLayers()
-    fields.forEach(field => {
+
+    fields.forEach((field) => {
       if (field.coordinates.length < 3) return
       const polygon = L.polygon(field.coordinates, {
         color: '#4d8b5f',
         weight: 2,
         fillColor: '#76a982',
         fillOpacity: 0.25,
-      }).bindPopup(`<strong>${field.name}</strong><br/>${field.area.toFixed(2)} ha<br/>${field.crop}`)
+        ...({ fieldId: field.id } as Record<string, unknown>),
+      }).bindPopup(
+        `<strong>${field.name}</strong><br/>${field.area.toFixed(2)} ha<br/>${field.crop}${
+          field.variety ? ` (${field.variety})` : ''
+        }`
+      )
       group.addLayer(polygon)
     })
-    if (fields.length && group.getBounds().isValid()) {
+
+    if (!hasFittedRef.current && fields.length > 0 && group.getBounds().isValid()) {
       map.fitBounds(group.getBounds(), { padding: [35, 35], maxZoom: 16 })
+      hasFittedRef.current = true
     }
   }, [fields])
 
-  return <div id="farm-map" className="farm-map" aria-label="Mapa pól gospodarstwa" />
+  return <div ref={containerRef} className="farm-map" aria-label="Mapa pól gospodarstwa" />
 }
