@@ -37,7 +37,7 @@ function draw(onSelect) {
     const c = S.CROPS[f.crop] || '#22d3ee';
     const layer = L.geoJSON(f.geometry, { style: { color: c, weight: 2, fillOpacity: .35 } });
     layer.bindTooltip(`${f.name} • ${f.area} ha • ${f.crop}`, { sticky: true });
-    layer.on('click', () => onSelect && onSelect(f.id));
+    layer.on('click', () => { window.agroCtx.selected = f.id; onSelect && onSelect(f.id); });
     group.addLayer(layer);
   });
   if (group.getLayers().length && !fitted) { fitted = true; map.fitBounds(group.getBounds(), { padding: [40, 40] }); }
@@ -45,5 +45,5 @@ function draw(onSelect) {
 
 export const zoomTo = id => {
   const f = S.get().fields.find(x => x.id === id);
-  if (f && map) map.fitBounds(L.geoJSON(f.geometry).getBounds(), { maxZoom: 17 });
+  if (f && map && document.getElementById('map')) map.fitBounds(L.geoJSON(f.geometry).getBounds(), { maxZoom: 17 });
 };

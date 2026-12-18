@@ -17,7 +17,9 @@ export const onChange = fn => listeners.push(fn);
 export const save = () => { localStorage.setItem(KEY, JSON.stringify(state)); listeners.forEach(f => f()); };
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
-export const addField = f => { state.fields.push({ id: uid(), crop: 'Inna', year: new Date().getFullYear(), notes: '', ...f }); save(); };
+export const addField = f => { const o = { id: uid(), crop: 'Inna', year: new Date().getFullYear(), notes: '', ...f }; state.fields.push(o); save(); return o; };
+export const snapshot = () => JSON.stringify({ fields: state.fields, logs: state.logs });
+export const restoreData = t => { const o = JSON.parse(t); state.fields = o.fields; state.logs = o.logs; save(); };
 export const updateField = (id, p) => { Object.assign(state.fields.find(f => f.id === id), p); save(); };
 export const removeField = id => { state.fields = state.fields.filter(f => f.id !== id); state.logs = state.logs.filter(l => l.fieldId !== id); save(); };
 export const addLog = l => { state.logs.push({ id: uid(), ...l }); save(); };
