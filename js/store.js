@@ -6,10 +6,12 @@ export const CROPS = {
 };
 export const LOG_TYPES = ['Siew','Nawożenie','Oprysk','Orka/Uprawa','Zbiór','Wapnowanie','Inne'];
 
-let state = { fields: [], logs: [] };
+const blank = () => ({ fields: [], logs: [], ai: { profile: '', memory: [], chat: [] } });
+const norm = s => { const b = blank(); const o = { ...b, ...s }; o.ai = { ...b.ai, ...(s && s.ai) }; return o; };
+let state = blank();
 const listeners = [];
 
-export const load = () => { try { state = JSON.parse(localStorage.getItem(KEY)) || state; } catch {} return state; };
+export const load = () => { try { state = norm(JSON.parse(localStorage.getItem(KEY))); } catch {} return state; };
 export const get = () => state;
 export const onChange = fn => listeners.push(fn);
 export const save = () => { localStorage.setItem(KEY, JSON.stringify(state)); listeners.forEach(f => f()); };
@@ -21,5 +23,5 @@ export const removeField = id => { state.fields = state.fields.filter(f => f.id 
 export const addLog = l => { state.logs.push({ id: uid(), ...l }); save(); };
 export const removeLog = id => { state.logs = state.logs.filter(l => l.id !== id); save(); };
 export const exportJSON = () => JSON.stringify(state, null, 2);
-export const importJSON = t => { state = JSON.parse(t); save(); };
-export const reset = () => { state = { fields: [], logs: [] }; save(); };
+export const importJSON = t => { state = norm(JSON.parse(t)); save(); };
+export const reset = () => { state = blank(); save(); };

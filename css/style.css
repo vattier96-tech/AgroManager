@@ -42,3 +42,23 @@ button:hover{filter:brightness(1.15)}
 .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2))}
 @media(max-width:800px){body{flex-direction:column}.sidebar{width:100%;height:auto;position:static}
 nav{flex-direction:row;overflow:auto}.mapwrap{grid-template-columns:1fr;height:auto}#map{height:60vh}}
+
+.aiwrap{display:grid;grid-template-columns:1fr 340px;gap:16px;height:calc(100vh - 110px)}
+.chat{display:flex;flex-direction:column;min-height:0}
+.msgs{flex:1;overflow:auto;padding-right:6px}
+.m{max-width:88%;padding:12px 14px;border-radius:14px;margin:8px 0;line-height:1.55;font-size:14.5px;border:1px solid var(--line)}
+.m.user{margin-left:auto;background:linear-gradient(90deg,#4ade8033,#22d3ee33)}
+.m.assistant{background:var(--panel)}
+.act{margin-top:8px;padding:10px;border-radius:10px;border:1px dashed var(--acc);font-size:13px}
+.act button{margin-top:6px}
+.composer{display:flex;gap:8px;margin-top:10px}
+.composer textarea{flex:1;resize:none;height:48px}
+.side{overflow:auto;display:flex;flex-direction:column;gap:14px;padding-right:4px}
+.side textarea{width:100%;min-height:90px}
+.side input,.side select{width:100%;margin-bottom:6px}
+details{margin-bottom:8px}summary{cursor:pointer;color:var(--acc);margin-bottom:6px}
+.res{margin-top:6px;color:var(--acc2);font-size:13px;line-height:1.5}
+.mem{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:4px 0;border-bottom:1px solid var(--line)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.chips button{font-size:12px;padding:5px 10px;border-radius:99px}
+@media(max-width:900px){.aiwrap{grid-template-columns:1fr;height:auto}.chat{height:75vh}}
