@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agro Pomocnik</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand"><span class="logo">🌾</span><b>Agro</b>Pomocnik</div>
+  <nav id="nav">
+    <a href="#dashboard">📊 Pulpit</a>
+    <a href="#map">🗺️ Mapa pól</a>
+    <a href="#fields">🌱 Pola i uprawy</a>
+    <a href="#logs">📒 Ewidencja zabiegów</a>
+    <a href="#settings">⚙️ Ustawienia</a>
+  </nav>
+  <div class="side-foot">v0.1 • dane lokalne</div>
+</aside>
+<main id="view"></main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+<script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
